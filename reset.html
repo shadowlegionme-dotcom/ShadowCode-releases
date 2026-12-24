@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ShadowCode - New password</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:#0b0b0d;color:#f2f2f2;font:16px system-ui,sans-serif}
+main{width:100%;max-width:360px;background:#17171b;border:1px solid #2b2b31;border-radius:24px;padding:28px 22px;text-align:center}
+.stage{perspective:600px;height:130px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab}
+.cube{width:96px;height:96px;position:relative;transform-style:preserve-3d}
+.cube i{position:absolute;inset:0;border-radius:22px;background:#3a3a40}
+.cube i.face{background:#050505;border:1px solid #55555d;display:flex;align-items:center;justify-content:center;font:900 30px monospace;font-style:normal;backface-visibility:hidden}
+h1{font-size:22px;margin:10px 0 4px}
+p{color:#a5a5ad;font-size:14px;word-break:break-word}
+.field{position:relative;margin-top:14px}
+input{width:100%;padding:14px 64px 14px 16px;border-radius:14px;border:1px solid #34343c;background:#0f0f12;color:#fff;font-size:16px;outline:none}
+input:focus{border-color:#fff}
+.eye{position:absolute;right:8px;top:9px;background:none;border:0;color:#a5a5ad;padding:6px;font-size:13px}
+.bar{height:5px;background:#2b2b31;border-radius:5px;margin-top:10px;overflow:hidden}
+.bar b{display:block;height:100%;width:0;background:#fff;transition:width .3s}
+button.go{width:100%;margin-top:16px;padding:14px;border:0;border-radius:24px;background:#fff;color:#000;font-weight:700;font-size:16px}
+button.go:active{transform:scale(.97)}
+button.go:disabled{opacity:.5}
+#msg{min-height:20px;margin-top:10px;color:#ff9b9b}
+.shake{animation:sh .35s}
+@keyframes sh{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main id="card">
+  <div class="stage" id="stage"><div class="cube" id="cube"></div></div>
+  <h1 id="title">Checking link…</h1>
+  <p id="sub">Please wait</p>
+  <form id="form" hidden novalidate>
+    <div class="field"><input id="p1" type="password" placeholder="New password" autocomplete="new-password"><button type="button" class="eye" id="eye">Show</button></div>
+    <div class="bar"><b id="meter"></b></div>
+    <p id="hint">At least 6 characters</p>
+    <div class="field"><input id="p2" type="password" placeholder="Confirm password" autocomplete="new-password"></div>
+    <button class="go" id="go">Change password</button>
+    <p id="msg" role="alert"></p>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const key = q.get('apiKey'), code = q.get('oobCode');
+
+// 3D icon: a stack of layers gives it thickness
+const cube = $('cube');
+for (let z = -8; z <= 8; z += 2) {
+  const l = document.createElement('i');
+  l.style.transform = 'translateZ(' + z + 'px)';
+  if (Math.abs(z) === 8) {
+    l.className = 'face';
+    l.textContent = z > 0 ? '‹S›' : '‹/›';
+    if (z < 0) l.style.transform += ' rotateY(180deg)';
+  }
+  cube.appendChild(l);
+}
+let yaw = -360, speed = 0, drag = null;
+const stage = $('stage');
+stage.onpointerdown = e => { drag = {x: e.clientX, moved: 0}; speed = 0; stage.setPointerCapture(e.pointerId); };
+stage.onpointermove = e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  drag.x = e.clientX; drag.moved += Math.abs(dx);
+  yaw += dx * 1.2; speed = dx * 1.2;
+};
+stage.onpointerup = () => { if (drag && drag.moved < 6) speed = 24; drag = null; };
+stage.onpointercancel = () => drag = null;
+(function frame(t) {
+  if (!drag) {
+    yaw += speed; speed *= .94;
+    if (Math.abs(speed) < 4) yaw += (Math.round((yaw + 20) / 360) * 360 - 20 - yaw) * .06;
+  }
+  cube.style.transform = 'rotateX(-8deg) rotateY(' + (yaw + Math.sin((t || 0) / 900) * 8) + 'deg)';
+  requestAnimationFrame(frame);
+})();
+
+async function call(body) {
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=' + encodeURIComponent(key),
+    {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error((data.error && data.error.message) || 'ERROR');
+  return data;
+}
+function explain(m) {
+  if (m.startsWith('EXPIRED_OOB_CODE') || m.startsWith('INVALID_OOB_CODE'))
+    return 'This link has expired or was already used. Ask for a new one in the app.';
+  if (m.startsWith('WEAK_PASSWORD') || m.startsWith('PASSWORD_DOES_NOT_MEET')) return 'This password is too weak.';
+  if (m.startsWith('USER_DISABLED')) return 'This account has been disabled.';
+  return 'Something went wrong. Check your internet and try again.';
+}
+function state(title, sub) { $('title').textContent = title; $('sub').textContent = sub; }
+
+(async () => {
+  if (!key || !code) return state('Link not complete', 'Open the link from your email.');
+  try {
+    const info = await call({oobCode: code});
+    state('Set a new password', info.email || '');
+    $('form').hidden = false;
+  } catch (e) { state('Link not working', explain(e.message)); }
+})();
+
+$('eye').onclick = () => {
+  const show = $('p1').type === 'password';
+  $('p1').type = $('p2').type = show ? 'text' : 'password';
+  $('eye').textContent = show ? 'Hide' : 'Show';
+};
+$('p1').oninput = () => {
+  const v = $('p1').value;
+  const score = [v.length >= 6, v.length >= 10, /\d/.test(v), /[^A-Za-z0-9]/.test(v)].filter(Boolean).length;
+  $('meter').style.width = score * 25 + '%';
+  $('hint').textContent = v.length < 6 ? 'At least 6 characters' : ['Weak', 'Weak', 'Okay', 'Good', 'Strong'][score];
+};
+function fail(text) {
+  $('msg').textContent = text;
+  const c = $('card'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake');
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const a = $('p1').value, b = $('p2').value;
+  if (a.length < 6) return fail('Password must be at least 6 characters.');
+  if (a !== b) return fail('Passwords do not match.');
+  $('go').disabled = true; $('go').textContent = 'Please wait…'; $('msg').textContent = '';
+  try {
+    await call({oobCode: code, newPassword: a});
+    $('form').hidden = true;
+    state('Password changed ✓', 'Go back to ShadowCode and log in with the new password.');
+    speed = 40;
+  } catch (err) {
+    fail(explain(err.message));
+    $('go').disabled = false; $('go').textContent = 'Change password';
+  }
+};
+</script>
+</body>
+</html>
